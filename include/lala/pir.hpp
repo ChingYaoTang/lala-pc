@@ -406,6 +406,10 @@ public:
     return deduce(load_deduce(i));
   }
 
+  CUDA local::B deduce(bytecode_type bytecode) {
+    return local::B(deduce_mask(bytecode) != 0);
+  }
+
   using Itv = local_universe_type;
   using value_t = typename Itv::LB::value_type;
 
@@ -735,8 +739,12 @@ private:
   }
 
 public:
-  CUDA local::B deduce(bytecode_type bytecode) {
-    local::B has_changed = false;
+  /** Original: `deduce(bytecode)` returns has_changed, which is true if at least one operand changed, false otherwise. 
+   * Revised: `deduce_mask(bytecode)` returns a 3-bit mask of which operands changed. 
+   * Currently, `deduce(bytecode)` is defined in terms of this. */
+  CUDA int deduce_mask(bytecode_type bytecode) {
+    // 3-bit mask of which operands changed (0b100=x, 0b010=y, 0b001=z).
+    int mask = 0;
     // We load the variables.
     Itv r1((*sub)[bytecode.x]);
     Itv r2((*sub)[bytecode.y]);
@@ -746,31 +754,31 @@ public:
     switch(bytecode.op) {
       case EQ: {
         if(r1 == ONE) {
-          has_changed |= sub->embed(bytecode.y, r3);
-          has_changed |= sub->embed(bytecode.z, r2);
+          mask |= static_cast<int>(sub->embed(bytecode.y, r3)) << 1;
+          mask |= static_cast<int>(sub->embed(bytecode.z, r2));
         }
         else if(r1 == ZERO && (yl == yu || zl == zu)) {
-          has_changed |= sub->embed(zl == zu ? bytecode.y : bytecode.z, // If z is a singleton, we update y, and vice-versa.
+          mask |= static_cast<int>(sub->embed(zl == zu ? bytecode.y : bytecode.z, // If z is a singleton, we update y, and vice-versa.
             Itv(
               yl == zl ? yl + 1 : LB::top().value(),
-              yu == zu ? yu - 1 : UB::top().value()));
+              yu == zu ? yu - 1 : UB::top().value()))) << (zl == zu ? 1 : 0);
         }
-        else if(yu == zl && yl == zu) { has_changed |= sub->embed(bytecode.x, ONE); }
-        else if(yl > zu || yu < zl) { has_changed |= sub->embed(bytecode.x, ZERO); }
-        return has_changed;
+        else if(yu == zl && yl == zu) { mask |= static_cast<int>(sub->embed(bytecode.x, ONE)) << 2; }
+        else if(yl > zu || yu < zl) { mask |= static_cast<int>(sub->embed(bytecode.x, ZERO)) << 2; }
+        return mask;
       }
       case LEQ: {
         if(r1 == ONE) {
-          has_changed |= sub->embed(bytecode.y, Itv(yl, zu));
-          has_changed |= sub->embed(bytecode.z, Itv(yl, zu));
+          mask |= static_cast<int>(sub->embed(bytecode.y, Itv(yl, zu))) << 1;
+          mask |= static_cast<int>(sub->embed(bytecode.z, Itv(yl, zu)));
         }
         else if(r1 == ZERO) {
-          has_changed |= sub->embed(bytecode.y, Itv(zl + 1, yu));
-          has_changed |= sub->embed(bytecode.z, Itv(zl, yu - 1));
+          mask |= static_cast<int>(sub->embed(bytecode.y, Itv(zl + 1, yu))) << 1;
+          mask |= static_cast<int>(sub->embed(bytecode.z, Itv(zl, yu - 1)));
         }
-        else if(yu <= zl) { has_changed |= sub->embed(bytecode.x, ONE); }
-        else if(yl > zu) { has_changed |= sub->embed(bytecode.x, ZERO); }
-        return has_changed;
+        else if(yu <= zl) { mask |= static_cast<int>(sub->embed(bytecode.x, ONE)) << 2; }
+        else if(yl > zu) { mask |= static_cast<int>(sub->embed(bytecode.x, ZERO)) << 2; }
+        return mask;
       }
       case ADD: {
         r1.lb() = (yl == MINF || zl == MINF) ? xl : max(xl, yl + zl);
@@ -827,10 +835,10 @@ public:
       }
       default: assert(false);
     }
-    has_changed |= sub->embed(bytecode.x, r1);
-    has_changed |= sub->embed(bytecode.y, r2);
-    has_changed |= sub->embed(bytecode.z, r3);
-    return has_changed;
+    mask |= static_cast<int>(sub->embed(bytecode.x, r1)) << 2;
+    mask |= static_cast<int>(sub->embed(bytecode.y, r2)) << 1;
+    mask |= static_cast<int>(sub->embed(bytecode.z, r3));
+    return mask;
   }
 
 #undef xl
